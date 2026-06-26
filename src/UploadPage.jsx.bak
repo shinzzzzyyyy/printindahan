@@ -1,0 +1,118 @@
+import { useState, useRef } from "react";
+import { supabase } from "./supabase";
+import "./UploadPage.css";
+
+const ACCEPTED = ".pdf,.doc,.docx,.jpg,.jpeg,.png,.gif,.webp,.psd,.ai,.eps,.svg,.tiff,.bmp";
+
+export default function UploadPage() {
+  const [name, setName] = useState("");
+  const [contact, setContact] = useState("");
+  const [notes, setNotes] = useState("");
+  const [file, setFile] = useState(null);
+  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState("idle");
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef();
+
+  const handleFile = (f) => {
+    if (f && f.size > 50 * 1024 * 1024) { alert("File too large. Max size is 50MB."); return; }
+    setFile(f);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault(); setDragOver(false);
+    const f = e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  };
+
+  const handleSubmit = async () => {
+    if (!name.trim()) return alert("Please enter your name.");
+    if (!file) return alert("Please choose a file to upload.");
+    setStatus("uploading"); setProgress(30);
+    try {
+      const fileName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const { error: uploadError } = await supabase.storage.from("uploads").upload(fileName, file, { cacheControl: "3600", upsert: false });
+      if (uploadError) throw uploadError;
+      setProgress(70);
+      const { data: urlData } = supabase.storage.from("uploads").getPublicUrl(fileName);
+      const downloadURL = urlData.publicUrl;
+      const { error: dbError } = await supabase.from("orders").insert([{ name: name.trim(), contact: contact.trim(), notes: notes.trim(), file_name: file.name, file_type: file.type, file_size: file.size, download_url: downloadURL, status: "pending" }]);
+      if (dbError) throw dbError;
+      setProgress(100); setStatus("success");
+    } catch (err) { console.error(err); setStatus("error"); }
+  };
+
+  const reset = () => { setName(""); setContact(""); setNotes(""); setFile(null); setProgress(0); setStatus("idle"); };
+
+  if (status === "success") {
+    return (
+      <div className="page center-page">
+        <div className="success-card">
+          <div className="success-icon">?</div>
+          <h2>File Received!</h2>
+          <p>Thanks, <strong>{name}</strong>! Your file has been sent to Printindahan.</p>
+          <button className="btn-primary" onClick={reset}>Send Another File</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <header className="upload-header">
+        <div className="logo-mark">P</div>
+        <div>
+          <h1 className="brand">PRINTINDAHAN</h1>
+          <p className="tagline">Send your file. We print it.</p>
+        </div>
+      </header>
+      <main className="upload-form">
+        <div className="form-group">
+          <label>Your Name <span className="req">*</span></label>
+          <input type="text" placeholder="e.g. Juan dela Cruz" value={name} onChange={(e) => setName(e.target.value)} disabled={status === "uploading"} />
+        </div>
+        <div className="form-group">
+          <label>Contact No. <span className="muted">(optional)</span></label>
+          <input type="text" placeholder="e.g. 09xxxxxxxxx" value={contact} onChange={(e) => setContact(e.target.value)} disabled={status === "uploading"} />
+        </div>
+        <div className="form-group">
+          <label>Upload File <span className="req">*</span></label>
+          <div className={`dropzone ${dragOver ? "drag-over" : ""} ${file ? "has-file" : ""}`} onClick={() => fileRef.current.click()} onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={handleDrop}>
+            <input ref={fileRef} type="file" accept={ACCEPTED} style={{ display: "none" }} onChange={(e) => handleFile(e.target.files[0])} />
+            {file ? (
+              <div className="file-info">
+                <span className="file-icon">{getFileIcon(file.type)}</span>
+                <span className="file-name">{file.name}</span>
+                <span className="file-size">{(file.size / 1024 / 1024).toFixed(2)} MB</span>
+                <button className="remove-file" onClick={(e) => { e.stopPropagation(); setFile(null); }}>x</button>
+              </div>
+            ) : (
+              <div className="dropzone-hint">
+                <span className="upload-arrow">?</span>
+                <p>Tap to choose a file</p>
+                <p className="hint-sub">or drag and drop here</p>
+                <p className="hint-types">PDF · Word · JPG · PNG · PSD · AI · and more · Max 50MB</p>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="form-group">
+          <label>Print Instructions <span className="muted">(optional)</span></label>
+          <textarea placeholder="e.g. A4, colored, 2 copies, short bond..." value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} disabled={status === "uploading"} />
+        </div>
+        {status === "uploading" && (<div className="progress-wrap"><div className="progress-bar" style={{ width: `${progress}%` }} /><span className="progress-label">{progress}%</span></div>)}
+        {status === "error" && (<p className="error-msg">Upload failed. Please check your connection and try again.</p>)}
+        <button className="btn-primary btn-submit" onClick={handleSubmit} disabled={status === "uploading"}>
+          {status === "uploading" ? `Uploading... ${progress}%` : "Send to Printindahan ?"}
+        </button>
+      </main>
+    </div>
+  );
+}
+
+function getFileIcon(type) {
+  if (type.includes("pdf")) return "??";
+  if (type.includes("image")) return "???";
+  if (type.includes("word") || type.includes("document")) return "??";
+  return "??";
+}
